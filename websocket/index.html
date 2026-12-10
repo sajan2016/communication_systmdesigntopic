@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WebSocket Chat Demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page-background: #f1f5f9;
+        --panel-background: #ffffff;
+        --header-background: #ffffff;
+        --text-color: #172033;
+        --muted-color: #64748b;
+        --border-color: #e2e8f0;
+        --messages-background: #f8fafc;
+        --received-background: #e8efff;
+        --sent-background: #2563eb;
+        --control-background: #ffffff;
+        --focus-ring: #93c5fd;
+        --shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+      }
+
+      body[data-theme="dark"] {
+        color-scheme: dark;
+        --page-background: #0b1120;
+        --panel-background: #111827;
+        --header-background: #111827;
+        --text-color: #e5e7eb;
+        --muted-color: #9ca3af;
+        --border-color: #273449;
+        --messages-background: #0b1220;
+        --received-background: #1e293b;
+        --sent-background: #2563eb;
+        --control-background: #0f172a;
+        --focus-ring: #60a5fa;
+        --shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px 0;
+        box-sizing: border-box;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--page-background);
+        color: var(--text-color);
+        transition: background-color 180ms ease, color 180ms ease;
+      }
+
+      .chat {
+        width: min(720px, calc(100% - 32px));
+        background: var(--panel-background);
+        border: 1px solid var(--border-color);
+        border-radius: 20px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .chat-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 22px 24px;
+        background: var(--header-background);
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        letter-spacing: -0.03em;
+      }
+
+      .subtitle {
+        margin: 5px 0 0;
+        color: var(--muted-color);
+        font-size: 13px;
+      }
+
+      #theme-toggle {
+        flex: 0 0 auto;
+        padding: 9px 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        background: var(--control-background);
+        color: var(--text-color);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      #status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 18px 24px 0;
+        color: var(--muted-color);
+        font-size: 13px;
+      }
+
+      #status::before {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #f59e0b;
+        content: "";
+      }
+
+      #status.is-connected::before {
+        background: #22c55e;
+      }
+
+      #messages {
+        height: min(52vh, 480px);
+        min-height: 240px;
+        display: flex;
+        flex-direction: column;
+        margin: 14px 24px 18px;
+        padding: 16px;
+        overflow-y: auto;
+        border: 1px solid var(--border-color);
+        border-radius: 14px;
+        background: var(--messages-background);
+        scroll-behavior: smooth;
+      }
+
+      #messages p {
+        max-width: min(78%, 480px);
+        margin: 0 0 10px;
+        padding: 10px 13px;
+        border-radius: 14px 14px 14px 4px;
+        background: var(--received-background);
+        color: var(--text-color);
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      #messages p.sent {
+        margin-left: auto;
+        border-radius: 14px 14px 4px 14px;
+        background: var(--sent-background);
+        color: #ffffff;
+      }
+
+      #messages .sender-name {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        opacity: 0.75;
+      }
+
+      form {
+        display: flex;
+        gap: 10px;
+        padding: 0 24px 24px;
+      }
+
+      input {
+        flex: 1;
+        min-width: 0;
+        padding: 12px 14px;
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        background: var(--control-background);
+        color: var(--text-color);
+        font: inherit;
+        font-size: 15px;
+      }
+
+      input::placeholder {
+        color: var(--muted-color);
+      }
+
+      #send-button {
+        padding: 0 20px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--sent-background);
+        color: #ffffff;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button,
+      input {
+        transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+      }
+
+      button:hover {
+        filter: brightness(0.96);
+      }
+
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+
+      @media (max-width: 480px) {
+        body {
+          padding: 12px 0;
+        }
+
+        .chat {
+          width: calc(100% - 20px);
+          border-radius: 16px;
+        }
+
+        .chat-header {
+          padding: 18px;
+        }
+
+        #status {
+          margin: 16px 18px 0;
+        }
+
+        #messages {
+          height: 58vh;
+          margin: 12px 18px 16px;
+          padding: 12px;
+        }
+
+        form {
+          padding: 0 18px 18px;
+        }
+
+        #send-button {
+          padding: 0 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="chat">
+      <header class="chat-header">
+        <div>
+          <h1>WebSocket Chat</h1>
+          <p class="subtitle">A simple real-time conversation</p>
+        </div>
+        <button id="theme-toggle" type="button" aria-pressed="false">
+          Dark mode
+        </button>
+      </header>
+      <p id="status">Connecting...</p>
+      <div id="messages" role="log" aria-label="Chat messages" aria-live="polite"></div>
+
+      <form id="chat-form">
+        <input
+          id="message-input"
+          type="text"
+          placeholder="Type a message"
+          autocomplete="off"
+          required
+          aria-label="Your message"
+        />
+        <button id="send-button" type="submit">Send</button>
+      </form>
+    </main>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+      const socket = io();
+      const form = document.querySelector("#chat-form");
+      const input = document.querySelector("#message-input");
+      const messages = document.querySelector("#messages");
+      const status = document.querySelector("#status");
+      const themeToggle = document.querySelector("#theme-toggle");
+      const savedTheme = localStorage.getItem("websocket-chat-theme");
+      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      let isDarkTheme = savedTheme ? savedTheme === "dark" : prefersDark;
+
+      function applyTheme() {
+        document.body.dataset.theme = isDarkTheme ? "dark" : "light";
+        themeToggle.textContent = isDarkTheme ? "Light mode" : "Dark mode";
+        themeToggle.setAttribute("aria-label", `Switch to ${isDarkTheme ? "light" : "dark"} theme`);
+        themeToggle.setAttribute("aria-pressed", String(isDarkTheme));
+      }
+
+      applyTheme();
+
+      themeToggle.addEventListener("click", () => {
+        isDarkTheme = !isDarkTheme;
+        localStorage.setItem("websocket-chat-theme", isDarkTheme ? "dark" : "light");
+        applyTheme();
+      });
+
+      socket.on("connect", () => {
+        status.textContent = "Connected";
+        status.classList.add("is-connected");
+      });
+
+      socket.on("disconnect", () => {
+        status.textContent = "Disconnected";
+        status.classList.remove("is-connected");
+      });
+
+      socket.on("chat-message", ({ text, senderId, senderName }) => {
+        const item = document.createElement("p");
+        const isOwnMessage = senderId === socket.id;
+
+        item.className = isOwnMessage ? "sent" : "received";
+
+        const sender = document.createElement("span");
+        sender.className = "sender-name";
+        sender.textContent = isOwnMessage ? "You" : senderName;
+
+        item.appendChild(sender);
+        item.appendChild(document.createTextNode(text));
+        messages.appendChild(item);
+        messages.scrollTop = messages.scrollHeight;
+      });
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        socket.emit("chat-message", input.value);
+        input.value = "";
+        input.focus();
+      });
+    </script>
+  </body>
+</html>

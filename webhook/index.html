@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A browser-only mock demonstrating a Stripe payment and webhook event delivery."
+    />
+    <title>Stripe Webhook Demo</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      body {
+        background:
+          radial-gradient(ellipse at 10% 0%, rgb(99 91 255 / 13%), transparent 34rem),
+          #0b0d12;
+      }
+
+      select,
+      input {
+        color-scheme: dark;
+      }
+
+      pre {
+        tab-size: 2;
+      }
+    </style>
+  </head>
+  <body class="min-h-screen text-slate-100 antialiased">
+    <main class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:py-12">
+      <header class="mb-8 flex flex-wrap items-start justify-between gap-5">
+        <div>
+          <div class="mb-3 inline-flex items-center gap-2 rounded-full border border-violet-400/20 bg-violet-400/10 px-3 py-1 text-xs font-medium text-violet-200">
+            <span class="h-1.5 w-1.5 rounded-full bg-violet-300"></span>
+            WEBHOOK PLAYGROUND
+          </div>
+          <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">
+            Stripe payment <span class="text-violet-300">→</span> webhook
+          </h1>
+          <p class="mt-2 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">
+            Walk through a mock card payment, inspect its Stripe-style event,
+            and POST it to the local webhook callback.
+          </p>
+        </div>
+        <div class="inline-flex items-center gap-2 rounded-lg border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs font-medium text-amber-200">
+          <span class="h-2 w-2 rounded-full bg-amber-300"></span>
+          Simulation only · no Stripe connection
+        </div>
+      </header>
+
+      <section
+        aria-label="Payment and webhook simulator"
+        class="grid items-start gap-5 lg:grid-cols-[minmax(280px,0.82fr)_minmax(0,1.5fr)]"
+      >
+        <div class="space-y-5">
+          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-black/10 sm:p-6">
+            <div class="mb-5 flex items-center justify-between">
+              <div>
+                <p class="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">Step 1</p>
+                <h2 class="mt-1 text-lg font-semibold">Mock checkout</h2>
+              </div>
+              <span class="rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-400">TEST MODE</span>
+            </div>
+
+            <form id="checkout-form" class="space-y-4">
+              <div>
+                <label for="customer-email" class="mb-1.5 block text-sm font-medium text-slate-300">
+                  Customer email
+                </label>
+                <input
+                  id="customer-email"
+                  type="email"
+                  value="alex@example.com"
+                  required
+                  autocomplete="email"
+                  class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-600 focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
+                />
+              </div>
+
+              <div>
+                <label for="amount" class="mb-1.5 block text-sm font-medium text-slate-300">
+                  Order total
+                </label>
+                <select
+                  id="amount"
+                  class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
+                >
+                  <option value="2400">Canvas tote · $24.00</option>
+                  <option value="5800">Everyday backpack · $58.00</option>
+                  <option value="12500">Studio headphones · $125.00</option>
+                </select>
+              </div>
+
+              <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-slate-400">Card</span>
+                  <span class="font-mono text-slate-300">•••• 4242</span>
+                </div>
+                <p class="mt-1.5 text-xs leading-5 text-slate-500">
+                  Test card display only. No card details are entered or processed.
+                </p>
+              </div>
+
+              <button
+                id="pay-button"
+                type="submit"
+                class="w-full rounded-lg bg-violet-500 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-950/40 transition hover:bg-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-300 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:cursor-wait disabled:opacity-60"
+              >
+                Pay $24.00
+              </button>
+              <button
+                id="decline-button"
+                type="button"
+                class="w-full rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-400/5 hover:text-rose-200 focus:outline-none focus:ring-2 focus:ring-rose-400/40 disabled:cursor-wait disabled:opacity-50"
+              >
+                Simulate declined payment
+              </button>
+            </form>
+
+            <div
+              id="payment-result"
+              class="mt-4 hidden rounded-lg border px-3 py-2.5 text-sm"
+              role="status"
+              aria-live="polite"
+            ></div>
+          </section>
+
+          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
+            <div class="mb-4">
+              <p class="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">Step 2</p>
+              <h2 class="mt-1 text-lg font-semibold">Webhook endpoint</h2>
+            </div>
+            <div class="rounded-lg border border-slate-800 bg-slate-950 px-3 py-3">
+              <p class="text-xs text-slate-500">Local callback</p>
+              <code class="mt-1 block break-all text-sm text-slate-300">POST /webhook</code>
+            </div>
+            <label class="mt-4 flex cursor-pointer items-start gap-3 text-sm">
+              <input
+                id="force-failure"
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 accent-violet-400"
+              />
+              <span>
+                <span class="font-medium text-slate-200">Make endpoint return HTTP 500</span>
+                <span class="mt-1 block text-xs leading-5 text-slate-500">
+                  The callback returns HTTP 500; retry after turning this off.
+                </span>
+              </span>
+            </label>
+            <button
+              id="retry-button"
+              type="button"
+              disabled
+              class="mt-4 w-full rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-400/5 hover:text-violet-200 focus:outline-none focus:ring-2 focus:ring-violet-400/40 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Retry last webhook
+            </button>
+          </section>
+        </div>
+
+        <div class="space-y-5">
+          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-black/10 sm:p-6">
+            <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">Event inspector</p>
+                <h2 class="mt-1 text-lg font-semibold">Webhook event</h2>
+              </div>
+              <span id="event-type" class="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-400">
+                Waiting for payment
+              </span>
+            </div>
+
+            <div id="event-empty" class="grid min-h-64 place-items-center rounded-xl border border-dashed border-slate-800 bg-slate-950/50 p-6 text-center">
+              <div>
+                <div class="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-slate-800 text-lg text-violet-300" aria-hidden="true">{ }</div>
+                <p class="text-sm font-medium text-slate-300">No event yet</p>
+                <p class="mt-1 max-w-xs text-xs leading-5 text-slate-500">
+                  Run a mock payment to create a Stripe-style event payload.
+                </p>
+              </div>
+            </div>
+            <pre
+              id="payload"
+              class="hidden max-h-[28rem] min-h-64 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs leading-5 text-emerald-200 sm:text-sm"
+              aria-label="Webhook event JSON payload"
+            ></pre>
+          </section>
+
+          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
+            <div class="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <p class="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">Step 3</p>
+                <h2 class="mt-1 text-lg font-semibold">Delivery attempts</h2>
+              </div>
+              <span id="attempt-count" class="text-xs text-slate-500">0 attempts</span>
+            </div>
+            <ol id="delivery-log" class="space-y-3" aria-live="polite">
+              <li id="delivery-empty" class="rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-4 text-center text-sm text-slate-500">
+                Webhook deliveries will appear here.
+              </li>
+            </ol>
+          </section>
+        </div>
+      </section>
+
+      <footer class="mt-6 border-t border-slate-800 pt-4 text-xs leading-5 text-slate-500">
+        The payment and Stripe event are mocked. The event is sent to this app's local
+        <code class="font-mono text-slate-300">POST /webhook</code> callback; nothing is sent to Stripe.
+        This demo does not verify Stripe signatures. Production webhook handlers must verify them.
+      </footer>
+    </main>
+
+    <script>
+      const checkoutForm = document.querySelector("#checkout-form");
+      const amountSelect = document.querySelector("#amount");
+      const emailInput = document.querySelector("#customer-email");
+      const payButton = document.querySelector("#pay-button");
+      const declineButton = document.querySelector("#decline-button");
+      const retryButton = document.querySelector("#retry-button");
+      const forceFailure = document.querySelector("#force-failure");
+      const paymentResult = document.querySelector("#payment-result");
+      const eventType = document.querySelector("#event-type");
+      const eventEmpty = document.querySelector("#event-empty");
+      const payloadView = document.querySelector("#payload");
+      const deliveryLog = document.querySelector("#delivery-log");
+      const deliveryEmpty = document.querySelector("#delivery-empty");
+      const attemptCount = document.querySelector("#attempt-count");
+
+      let latestEvent = null;
+      let attempts = 0;
+      let isProcessing = false;
+      let lastDeliverySucceeded = false;
+
+      function formatAmount(amount) {
+        return new Intl.NumberFormat("en-US", {
+          style: "currency",
+          currency: "USD",
+        }).format(amount / 100);
+      }
+
+      function makeId(prefix) {
+        return `${prefix}_${Math.random().toString(36).slice(2, 14)}`;
+      }
+
+      function setProcessing(processing) {
+        isProcessing = processing;
+        payButton.disabled = processing;
+        declineButton.disabled = processing;
+        amountSelect.disabled = processing;
+        emailInput.disabled = processing;
+      }
+
+      function showPaymentResult(succeeded, amount) {
+        paymentResult.className =
+          "mt-4 rounded-lg border px-3 py-2.5 text-sm " +
+          (succeeded
+            ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-200"
+            : "border-rose-400/20 bg-rose-400/10 text-rose-200");
+        paymentResult.textContent = succeeded
+          ? `Payment succeeded · ${formatAmount(amount)}`
+          : "Payment declined · insufficient_funds";
+      }
+
+      function addDeliveryAttempt(responseStatus, responseDetail) {
+        attempts += 1;
+        if (deliveryEmpty.isConnected) {
+          deliveryEmpty.remove();
+        }
+
+        const succeeded =
+          responseStatus !== null &&
+          responseStatus >= 200 &&
+          responseStatus < 300;
+        const item = document.createElement("li");
+        const header = document.createElement("div");
+        const status = document.createElement("span");
+        const time = document.createElement("time");
+        const description = document.createElement("p");
+        const response = document.createElement("p");
+        const now = new Date();
+
+        item.className =
+          "rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-3";
+        header.className = "flex flex-wrap items-center justify-between gap-2";
+        status.className = succeeded
+          ? "inline-flex items-center gap-2 text-sm font-medium text-emerald-300"
+          : "inline-flex items-center gap-2 text-sm font-medium text-rose-300";
+        status.textContent = succeeded
+          ? `Delivered · HTTP ${responseStatus}`
+          : responseStatus === null
+            ? "Failed · callback unreachable"
+            : `Failed · HTTP ${responseStatus}`;
+        time.className = "text-xs tabular-nums text-slate-500";
+        time.dateTime = now.toISOString();
+        time.textContent = now.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        });
+        description.className = "mt-1.5 break-all font-mono text-xs text-slate-500";
+        description.textContent = `${latestEvent.type} · ${latestEvent.id}`;
+        response.className = "mt-1 break-words text-xs text-slate-400";
+        response.textContent = responseDetail;
+
+        header.append(status, time);
+        item.append(header, description, response);
+        deliveryLog.prepend(item);
+        attemptCount.textContent = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
+        lastDeliverySucceeded = succeeded;
+        retryButton.disabled = succeeded;
+      }
+
+      async function deliverEvent() {
+        if (!latestEvent || isProcessing) {
+          return;
+        }
+
+        setProcessing(true);
+        retryButton.disabled = true;
+
+        try {
+          const response = await fetch("/webhook", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Demo-Fail": String(forceFailure.checked),
+            },
+            body: JSON.stringify(latestEvent),
+          });
+          const responseBody = await response.text();
+          let responseDetail = responseBody;
+
+          try {
+            const result = JSON.parse(responseBody);
+            responseDetail = result.received
+              ? "Callback acknowledged the event."
+              : result.error || responseBody;
+          } catch {
+            // Keep a plain-text callback response visible in the delivery log.
+          }
+
+          addDeliveryAttempt(response.status, responseDetail);
+        } catch {
+          addDeliveryAttempt(
+            null,
+            "Could not reach /webhook. Start the demo server and retry.",
+          );
+        } finally {
+          setProcessing(false);
+          retryButton.disabled = lastDeliverySucceeded;
+        }
+      }
+
+      function createPayment(succeeded) {
+        if (isProcessing) {
+          return;
+        }
+
+        const amount = Number(amountSelect.value);
+        const email = emailInput.value.trim();
+        const paymentIntentId = makeId("pi_demo");
+        const eventName = succeeded
+          ? "payment_intent.succeeded"
+          : "payment_intent.payment_failed";
+        const paymentIntent = {
+          id: paymentIntentId,
+          object: "payment_intent",
+          amount,
+          amount_received: succeeded ? amount : 0,
+          currency: "usd",
+          customer: null,
+          livemode: false,
+          payment_method_types: ["card"],
+          receipt_email: email,
+          status: succeeded ? "succeeded" : "requires_payment_method",
+        };
+
+        if (!succeeded) {
+          paymentIntent.last_payment_error = {
+            code: "insufficient_funds",
+            message: "The card has insufficient funds.",
+            type: "card_error",
+          };
+        }
+
+        latestEvent = {
+          id: makeId("evt_demo"),
+          object: "event",
+          api_version: "2024-06-20",
+          created: Math.floor(Date.now() / 1000),
+          livemode: false,
+          pending_webhooks: 1,
+          type: eventName,
+          data: {
+            object: paymentIntent,
+          },
+        };
+
+        eventType.textContent = eventName;
+        eventType.className =
+          "max-w-full break-all rounded-md border border-violet-400/20 bg-violet-400/10 px-2.5 py-1.5 font-mono text-xs text-violet-200";
+        eventEmpty.classList.add("hidden");
+        payloadView.classList.remove("hidden");
+        payloadView.textContent = JSON.stringify(latestEvent, null, 2);
+        showPaymentResult(succeeded, amount);
+
+        attempts = 0;
+        lastDeliverySucceeded = false;
+        attemptCount.textContent = "0 attempts";
+        deliveryLog.replaceChildren();
+        retryButton.disabled = true;
+        deliverEvent();
+      }
+
+      amountSelect.addEventListener("change", () => {
+        payButton.textContent = `Pay ${formatAmount(Number(amountSelect.value))}`;
+      });
+
+      checkoutForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!checkoutForm.reportValidity()) {
+          return;
+        }
+        createPayment(true);
+      });
+
+      declineButton.addEventListener("click", () => {
+        if (!checkoutForm.reportValidity()) {
+          return;
+        }
+        createPayment(false);
+      });
+
+      retryButton.addEventListener("click", deliverEvent);
+    </script>
+  </body>
+</html>

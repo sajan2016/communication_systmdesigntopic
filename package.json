@@ -4,6 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "webhook": "nodemon ./webhook/index.js",
     "serversentevent": "nodemon ./serversentevent/index.js",
     "websocket": "nodemon ./websocket/index.js",
     "shortpoll": "nodemon ./shortpolling/index.js",

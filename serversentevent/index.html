@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Server-Sent Events Feed</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        --page: #090b10;
+        --panel: #11151d;
+        --surface: #090b10;
+        --border: #252b36;
+        --text: #edf2f7;
+        --muted: #77839a;
+        --accent: #22c55e;
+      }
+
+      #status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      #status::before {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #eab308;
+        content: "";
+      }
+
+      #status.connected::before {
+        background: var(--accent);
+        box-shadow: 0 0 12px var(--accent);
+      }
+
+      #status.disconnected::before {
+        background: #ef4444;
+      }
+
+    </style>
+  </head>
+  <body class="min-h-screen bg-[var(--page)] text-[var(--text)] font-sans grid place-items-center p-4">
+    <main class="w-full max-w-3xl rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5 shadow-2xl sm:p-7">
+      <header class="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p class="mb-1 text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+            Store activity
+          </p>
+          <h1 class="text-2xl font-bold">Live activity feed</h1>
+          <p class="mt-1 text-sm text-[var(--muted)]">
+            Orders, payments, and customer updates as they happen.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <span id="status" class="text-sm text-[var(--muted)]">Connecting...</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="sr-only" for="theme">Theme</label>
+            <select
+              id="theme"
+              class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none ring-[var(--accent)] focus:ring-2"
+            >
+              <option value="midnight">Midnight</option>
+              <option value="ocean">Ocean</option>
+              <option value="forest">Forest</option>
+              <option value="sunset">Sunset</option>
+              <option value="light">Light</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <section aria-label="Recent activity">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Recent events</h2>
+          <span id="event-count" class="text-xs text-[var(--muted)]">0 events</span>
+        </div>
+      <ul
+        id="feed"
+        aria-live="polite"
+        aria-relevant="additions"
+        class="max-h-[min(60vh,32rem)] min-h-56 list-none overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 sm:p-3"
+      >
+        <li id="empty-state" class="grid min-h-52 place-items-center px-4 text-center">
+          <div>
+            <p class="text-sm font-medium">Waiting for activity</p>
+            <p class="mt-1 text-sm text-[var(--muted)]">New store events will appear here.</p>
+          </div>
+        </li>
+      </ul>
+      </section>
+    </main>
+
+    <script>
+      const feed = document.querySelector("#feed");
+      const status = document.querySelector("#status");
+      const themeSelect = document.querySelector("#theme");
+      const eventCount = document.querySelector("#event-count");
+      const emptyState = document.querySelector("#empty-state");
+      const eventSource = new EventSource("/sse");
+      let receivedEvents = 0;
+
+      const themes = {
+        midnight: {
+          page: "#090b10",
+          panel: "#11151d",
+          surface: "#090b10",
+          border: "#252b36",
+          text: "#edf2f7",
+          muted: "#77839a",
+          accent: "#22c55e",
+        },
+        ocean: {
+          page: "#071726",
+          panel: "#0b2638",
+          surface: "#061520",
+          border: "#1d4a62",
+          text: "#eafaff",
+          muted: "#8fb8c8",
+          accent: "#22d3ee",
+        },
+        forest: {
+          page: "#07130d",
+          panel: "#102419",
+          surface: "#09170f",
+          border: "#28543a",
+          text: "#effcf3",
+          muted: "#91ad9b",
+          accent: "#4ade80",
+        },
+        sunset: {
+          page: "#1a0b12",
+          panel: "#2a1420",
+          surface: "#13070c",
+          border: "#633044",
+          text: "#fff1f5",
+          muted: "#c09aa5",
+          accent: "#fb7185",
+        },
+        light: {
+          page: "#eef2ff",
+          panel: "#ffffff",
+          surface: "#f8fafc",
+          border: "#cbd5e1",
+          text: "#0f172a",
+          muted: "#64748b",
+          accent: "#4f46e5",
+        },
+      };
+
+      function applyTheme(themeName) {
+        const theme = themes[themeName];
+        const root = document.documentElement;
+
+        Object.entries(theme).forEach(([name, value]) => {
+          root.style.setProperty(`--${name}`, value);
+        });
+
+        root.style.colorScheme = themeName === "light" ? "light" : "dark";
+        localStorage.setItem("sse-theme", themeName);
+      }
+
+      const savedTheme = localStorage.getItem("sse-theme");
+      const initialTheme = themes[savedTheme] ? savedTheme : "midnight";
+      themeSelect.value = initialTheme;
+      applyTheme(initialTheme);
+
+      themeSelect.addEventListener("change", (event) => {
+        applyTheme(event.target.value);
+      });
+
+      function addFeedItem(event) {
+        const item = document.createElement("li");
+        const time = document.createElement("time");
+        const title = document.createElement("strong");
+        const detail = document.createElement("span");
+        const content = document.createElement("div");
+        const heading = document.createElement("div");
+        const category = document.createElement("span");
+        const timestamp = new Date(event.timestamp || Date.now());
+        const type = typeof event.type === "string" ? event.type : "activity";
+
+        if (emptyState.isConnected) {
+          emptyState.remove();
+        }
+
+        item.className =
+          "mb-2 flex gap-3 rounded-lg border border-[var(--border)] px-3 py-3 last:mb-0 sm:gap-4 sm:px-4";
+        category.className =
+          "mt-0.5 inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-full bg-[var(--panel)] px-2 text-[10px] font-bold uppercase tracking-wide text-[var(--accent)]";
+        category.textContent = type.slice(0, 3);
+        category.setAttribute("aria-label", type);
+        time.className = "shrink-0 pt-0.5 text-xs tabular-nums text-[var(--muted)]";
+        time.dateTime = Number.isNaN(timestamp.getTime())
+          ? new Date().toISOString()
+          : timestamp.toISOString();
+        time.textContent = (Number.isNaN(timestamp.getTime())
+          ? new Date()
+          : timestamp
+        ).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        content.className = "min-w-0 flex-1";
+        heading.className = "flex flex-wrap items-center justify-between gap-x-3 gap-y-1";
+        title.className = "text-sm font-semibold";
+        title.textContent = event.title || "Store activity";
+        detail.className = "mt-1 block text-sm leading-5 text-[var(--muted)]";
+        detail.textContent = event.detail || "";
+        heading.append(title, time);
+        content.append(category, heading, detail);
+        item.append(category, content);
+        feed.prepend(item);
+
+        receivedEvents += 1;
+        eventCount.textContent = `${receivedEvents} ${
+          receivedEvents === 1 ? "event" : "events"
+        }`;
+      }
+
+      eventSource.onopen = () => {
+        status.textContent = "Connected";
+        status.className = "connected";
+      };
+
+      eventSource.onmessage = (event) => {
+        try {
+          addFeedItem(JSON.parse(event.data));
+        } catch {
+          addFeedItem({
+            title: "Invalid feed event",
+            detail: event.data,
+          });
+        }
+      };
+
+      eventSource.onerror = () => {
+        status.textContent = "Reconnecting...";
+        status.className = "disconnected";
+      };
+    </script>
+  </body>
+</html>
